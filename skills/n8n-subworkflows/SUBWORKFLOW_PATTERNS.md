@@ -1,42 +1,73 @@
 # Sub-workflow patterns
 
-Three n8n-specific patterns that don't fall out of the "should this be a sub-workflow?" decision tree: choosing `mode: all` vs `each`, splitting one capability into N+1 sub-workflows when its input contracts diverge, and using fire-and-forget to get real parallelism.
+Choose how the caller groups items, split a capability whose input contracts diverge, and dispatch independent jobs with separate completion tracking.
 
 ---
 
-## `mode: all` vs `each`
+## Batch and per-item calls
 
-The caller's Execute Workflow node has a `mode` that controls how items reach the sub-workflow.
+**Run once with all items** (`mode: once`) sends the items that reach **Execute Sub-workflow** to a single child run. Use a direct call when the child works on the whole set. If a child expects one item per run, loop in the caller so that the child keeps its single-item contract.
 
-| `mode` | Sub-workflow runs | Items per run |
-|---|---|---|
-| `all` (default) | once | all N items, flowing through nodes per-item as usual |
-| `each` | N times | exactly one item per run |
+For example, `Customer: build monthly summary` takes one item containing a customer's orders and emits one summary. Calling it directly with 50 customer items gives its grouping node all 50. A batch-size-1 caller loop makes 50 child calls, each with one customer's orders.
 
-For a body that just processes items the ordinary way — map, filter, transform — the two are equivalent, because n8n nodes iterate per-item regardless of how many items arrived.
+### Configure the caller loop
 
-The split matters in exactly one situation: **the body assumes it sees exactly one item.** Three telltales:
+1. Add **Loop Over Items** (`n8n-nodes-base.splitInBatches`, version 3) with `batchSize: 1`. Redirect the old call's incoming connections to the loop.
+2. Connect the **loop** output (`main[1]`) to **Execute Sub-workflow** with `mode: once`. Connect the call's main output back to Loop Over Items.
+3. Connect the **done** output (`main[0]`) to the old call's downstream nodes.
 
-- **Per-run aggregation.** A node like "sum these line items" or "build one report from these rows" produces a single output from whatever items it sees. Under `mode: all` it sees all N inputs and produces *one* aggregate across everyone. Under `mode: each` it runs N times and produces one aggregate *per input* — which is almost always what a per-customer / per-order body means.
-- **"This is THE thing to act on" logic.** A body written around a single entity (`$json.customer_id`, "send this one email") silently operates on only the first item, or mis-aggregates, when handed N at once.
-- **A final write that should fire once per input.** An insert/update meant to run once per record fires once total under `all`.
+This export fragment shows the two nodes and their connections. Replace the child workflow ID and retain its input mappings. `Input` and `Continue` stand for existing upstream and downstream nodes.
 
-### Worked contrast
+```json
+{
+  "nodes": [
+    {
+      "name": "Loop Over Items",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "parameters": {
+        "batchSize": 1,
+        "options": { "reset": "={{ $node[\"Loop Over Items\"].context[\"done\"] ?? false }}" }
+      }
+    },
+    {
+      "name": "Execute Sub-workflow",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "parameters": {
+        "source": "database",
+        "workflowId": { "__rl": true, "value": "<child-workflow-id>", "mode": "id" },
+        "mode": "once",
+        "options": { "waitForSubWorkflow": true }
+      },
+      "alwaysOutputData": true
+    }
+  ],
+  "connections": {
+    "Input": {
+      "main": [[{ "node": "Loop Over Items", "type": "main", "index": 0 }]]
+    },
+    "Loop Over Items": {
+      "main": [
+        [{ "node": "Continue", "type": "main", "index": 0 }],
+        [{ "node": "Execute Sub-workflow", "type": "main", "index": 0 }]
+      ]
+    },
+    "Execute Sub-workflow": {
+      "main": [[{ "node": "Loop Over Items", "type": "main", "index": 0 }]]
+    }
+  }
+}
+```
 
-A sub-workflow `Customer: build monthly summary` whose body groups orders and emits one summary row.
+- **Re-entry.** Loop Over Items retains state within an execution. If an outer loop sends another item set after done, Reset uses the previous `done` state to start a fresh batch. Use the loop's actual name in the expression. With Reset off, a later set can go straight to done without a child invocation.
+- **Successful empty results.** A waiting call that returns zero items can leave the loop without feedback. The migration sets **Always Output Data** (`alwaysOutputData: true` on the call node) so an empty item returns to the loop. Done includes these placeholders alongside results. Review how downstream actions handle them, or define a child return contract that always produces an item.
 
-- **Called with `mode: all`** on 50 customers' orders → the grouping node sees all orders at once and emits *one* summary blending all 50 customers. Wrong.
-- **Called with `mode: each`** → 50 runs, each handed one customer's orders, each emitting that customer's summary. Right.
+### Migrating legacy per-item calls
 
-### Prefer `each` over an internal Loop Over Items
+n8n 2.43.8 includes the [v3 Migration Report rule](https://github.com/n8n-io/n8n/blob/n8n%402.43.8/packages/cli/src/modules/breaking-changes/rules/v3/execute-workflow-each-mode.rule.ts) `execute-workflow-each-mode-v3` for legacy `mode: each`. The [automatic rewrite](https://github.com/n8n-io/n8n/blob/n8n%402.43.8/packages/cli/src/modules/breaking-changes/migrations/execute-workflow-each-to-loop.migration.ts) wraps the call in this loop. The [migration service](https://github.com/n8n-io/n8n/blob/n8n%402.43.8/packages/cli/src/modules/breaking-changes/breaking-changes.migration.service.ts) saves it as an unpublished version named **Automated node migration**.
 
-When you need per-item iteration, let the caller's `mode: each` do it rather than dropping a **Loop Over Items** node inside the sub-workflow. Reasons:
-
-- The body stays single-item and simple — no batch-cursor logic, no cross-iteration state to manage.
-- The contract reads as "give me one item, I act on it", which is also exactly the agent-tool contract.
-- You avoid the classic SplitInBatches gotchas (see **n8n-code-javascript**) inside a workflow that's supposed to be a clean function.
-
-Reach for an internal loop only when iteration is genuinely part of the body's own job, not when it's just "do this body once per input". Paging an API is usually not one: HTTP Request's pagination option does it in one node.
+Review and test the draft before publishing, including empty results, error paths, retry behavior and expressions that read outputs across runs. For example, the call's error output keeps its existing edges and may stop feedback into the loop. Read aggregated results from done instead of an expression that refers only to the last call. If you manage workflows through exports, generators, or n8n MCP edits, apply the same change in that source and publish through your usual deployment process.
 
 ---
 
@@ -100,18 +131,18 @@ The pattern generalizes: any time a capability has both a pull path (look up by 
 
 ---
 
-## Fire-and-forget parallelization
+## Nonwaiting dispatch
 
-`mode: each` + `options.waitForSubWorkflow: false` is the only way to get genuinely concurrent sub-workflow execution in n8n. N input items dispatch N sub-workflow runs that execute in parallel (bounded by per-instance concurrency limits).
+Use the same caller loop with `mode: once` and set `options.waitForSubWorkflow: false`. Each call submits one child run and returns its input item to the loop. Done means dispatch completed. Child runs may overlap according to the instance's execution setup and limits.
 
-The catch: the caller doesn't know when — or whether — any of them finished. So this only works with a **separate completion-tracking mechanism**, typically a Data Table the sub-workflow writes to as it progresses (manage it with `n8n_manage_datatable` — see **n8n-mcp-tools-expert**).
+When the caller needs child status or results, track completion separately. For example, have each child write its result to a Data Table and poll it from the caller (see **n8n-mcp-tools-expert** for `n8n_manage_datatable`).
 
 ### The pattern
 
-1. **Stage.** Insert one "in progress" row per parallel job, keyed by a run ID + a per-job sub-key.
-2. **Dispatch.** Call Execute Workflow with `mode: each` and `options.waitForSubWorkflow: false`. The caller continues immediately.
+1. **Stage.** Insert one "in progress" row per job, keyed by a run ID and a per-job sub-key.
+2. **Dispatch.** Use Loop Over Items with `batchSize: 1` and call Execute Sub-workflow with `mode: once` and `options.waitForSubWorkflow: false`. Return the call output to the loop.
 3. **Each sub-workflow.** Does its work, then updates *its* row — `status: completed` / `error`, plus output.
-4. **Poll.** The caller enters a loop:
+4. **Poll.** From the dispatch loop's done output, start a status poll:
    - Get all rows for this run ID.
    - If all rows are in a terminal status → exit and aggregate.
    - Else if the runtime cap is exceeded → mark the rest `timeout` and exit.
@@ -120,20 +151,21 @@ The catch: the caller doesn't know when — or whether — any of them finished.
 ```
 [Source: N items]
   → [Data Table: insert N rows, status = "inProgress"]
-  → [Execute Workflow]                 # mode: each, waitForSubWorkflow: false
-  → [Data Table: get rows for this run]
-  → [IF all terminal?]
-      ├── Yes → continue, aggregate
-      └── No  → [IF under runtime cap?]
-                 ├── Yes → [Wait N s] → loop back to the Get
-                 └── No  → [update remaining rows → "timeout"] → continue
+  → [Loop Over Items: batchSize 1]
+      ├── loop [1] → [Execute Sub-workflow: once, waitForSubWorkflow false] → back to loop
+      └── done [0] → [Data Table: get rows for this run]
+                       → [IF all terminal?]
+                           ├── Yes → continue, aggregate
+                           └── No  → [IF under runtime cap?]
+                                      ├── Yes → [Wait N s] → back to the Get
+                                      └── No  → [mark remaining rows as timed out] → continue
 ```
 
 If a sub-workflow crashes without updating its row, the poll sees `inProgress` past the runtime cap and times it out — so a dead job can't hang the loop forever.
 
 ### When it earns its place
 
-- **Long per-item work** (LLM calls, large media, slow APIs) where serial would take hours.
+- **Long per-item work** (LLM calls, large media, slow APIs) that benefits from decoupling dispatch from completion.
 - **Independent jobs** that can each complete or fail without affecting the others.
 - **You can afford eventual consistency** — the poll loop adds latency by design.
 
@@ -141,7 +173,6 @@ If a sub-workflow crashes without updating its row, the poll sees `inProgress` p
 
 - **Short per-item work** (under a second or two): default per-item iteration is simpler.
 - **Latency doesn't matter:** the extra complexity and fragility isn't worth it.
-- **Jobs depend on each other's output:** use sequential `mode: each` with `waitForSubWorkflow: true` instead.
-- **Strict ordering matters:** parallel dispatch gives up ordering.
+- **Jobs depend on each other's output or completion order matters:** keep `waitForSubWorkflow: true` so each item completes before the next starts.
 
 Pair the per-job error handling (the row's `error` status) with **n8n-error-handling** so a failed job is recorded, not just silently absent.

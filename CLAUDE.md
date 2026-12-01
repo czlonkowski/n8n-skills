@@ -99,7 +99,7 @@ n8n-skills/
 - Agent-tool binary boundary (pre-stage to storage, pass keys/URLs); CDN requirement for chat images
 
 ### 11. n8n Sub-workflows
-- Execute Workflow Trigger Define-Below typed inputs; `mode: all` vs `each` + `waitForSubWorkflow`
+- Execute Workflow Trigger Define-Below typed inputs. Use `mode: once` with a caller-side loop for per-item calls and set `waitForSubWorkflow` according to the return contract.
 - Verb-first prefix naming for discovery; stateless vs stateful; N+1 split-by-input-shape
 
 ### 12. n8n AI Agents

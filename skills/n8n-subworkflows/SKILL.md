@@ -1,6 +1,6 @@
 ---
 name: n8n-subworkflows
-description: Build reusable, composable n8n sub-workflows. Use when extracting shared logic, building anything multi-step or reused across workflows, or any workflow over ~10 nodes — and whenever the user mentions sub-workflows, Execute Workflow, reuse, shared/common logic, modular workflows, "Define Below" inputs, waitForSubWorkflow, mode each vs all, or exposing a workflow as an agent tool. Covers typed sub-workflow inputs, all-vs-each execution, verb-first naming for discovery, stateless vs stateful design, and splitting by input shape.
+description: Build reusable, composable n8n sub-workflows. Use when extracting shared logic, building anything multi-step or reused across workflows, or any workflow over ~10 nodes — and whenever the user mentions sub-workflows, Execute Workflow, reuse, shared/common logic, modular workflows, "Define Below" inputs, waitForSubWorkflow, caller-side per-item loops, or exposing a workflow as an agent tool. Covers typed sub-workflow inputs, batching and v3 call migration, verb-first naming for discovery, stateless vs stateful design, and splitting by input shape.
 ---
 
 # n8n Sub-workflows
@@ -9,7 +9,7 @@ A sub-workflow is a reusable function. An **Execute Workflow Trigger** declares 
 
 That framing buys you the things functions buy you everywhere: encapsulation, reuse, testability, replaceability. It's the primary reuse mechanism in n8n, and it's badly underused. Without it, the same logic gets copy-pasted across workflows — then a bug gets fixed in two places, the third copy gets missed, and your "identical" copies quietly drift apart.
 
-This skill is about when to reach for a sub-workflow, how to define its input/output contract so callers (and agents) can actually use it, how to call it correctly (`all` vs `each`, blocking vs fire-and-forget), and how to name it so it gets found instead of rebuilt.
+This skill covers when to extract a sub-workflow, how to define its input and output contract, how to call it in batches or once per item, and how to name it so callers and agents can find it.
 
 ---
 
@@ -133,28 +133,25 @@ Shape the output with a final **Set / Edit Fields** node, named `Return` or `Ret
 
 ---
 
-## Calling sub-workflows: `mode` and `waitForSubWorkflow`
+## Calling sub-workflows
 
-Two settings on the caller's **Execute Workflow** node decide how the sub-workflow runs.
+Use **Execute Sub-workflow** in **Run once with all items** (`mode: once`). A direct call sends all incoming items to one child run. For a child that expects exactly one item per run, such as a per-customer aggregation, put **Loop Over Items** v3 in the caller with `batchSize: 1`.
 
-### `mode`: `all` vs `each`
+1. Feed the item set into Loop Over Items.
+2. Connect **loop** (`main[1]`) to Execute Sub-workflow and connect the call's main output back to the loop.
+3. Continue downstream from **done** (`main[0]`).
 
-| `mode` | Sub-workflow runs | Items per run |
-|---|---|---|
-| `all` (default) | once | all N items (flowing per-item through nodes as usual) |
-| `each` | N times | exactly one item per run |
-
-For a body that just processes items the normal way, the two are equivalent — n8n nodes iterate per-item either way. **The split only matters when the body assumes it sees exactly one item**: a per-run aggregation, "this is THE customer to act on" logic, or a final write that should fire once per input. With `all`, that body gets all N items at once and the assumption breaks (you aggregate everyone into one result instead of one-per-input). With `each`, each invocation gets one item and the assumption holds.
-
-So: when you need per-item iteration, prefer `mode: each` over dropping a Loop Over Items node *inside* the sub-workflow. The mode does the iteration for you, and the body stays simple and single-item.
+If a new item set can reach the same loop later in one execution, configure Reset as `={{ $node["Loop Over Items"].context["done"] ?? false }}` using the loop's actual name. The reset starts a new batch after completion while preserving feedback within the current batch set.
 
 ### `waitForSubWorkflow`: `true` vs `false`
 
-`waitForSubWorkflow` defaults to `true` — the caller blocks until the sub-workflow returns, then continues with its output. Set `options.waitForSubWorkflow: false` to fire-and-forget: the call dispatches, the caller moves on immediately, the sub-workflow runs in the background, and downstream sees no return data.
+`waitForSubWorkflow` defaults to `true`. Collect child results from the loop's done output. A successful child call that returns zero items can stall the loop. The automatic migration enables **Always Output Data** (`alwaysOutputData: true` on the call node) to feed an empty item back. Review how those placeholders affect downstream actions.
 
-### The only true parallelization n8n offers
+Set `options.waitForSubWorkflow: false` for nonwaiting dispatch. The call node echoes the batch's input, so done indicates dispatch has finished. Child executions may overlap depending on the instance's execution setup and limits. Use separate completion tracking when the caller needs job status or results.
 
-`mode: each` + `waitForSubWorkflow: false` is **the only way to get genuinely concurrent sub-workflow execution**: N items dispatch N runs that execute in parallel (still bounded by per-instance concurrency limits). The caller doesn't know when — or whether — any of them finished, so it's only useful with a separate completion-tracking mechanism, typically a Data Table the sub-workflow updates as it progresses. The full stage → dispatch → poll pattern is in **SUBWORKFLOW_PATTERNS.md** ("Fire-and-forget parallelization").
+### Migrating legacy per-item calls
+
+n8n 2.43.8's Migration Report flags legacy `mode: each` for removal in v3 (`execute-workflow-each-mode-v3`). The automated rewrite saves an unpublished workflow version for review and testing before publication. If you manage workflows through exports, generators, or n8n MCP edits, update that source and publish the verified version. See [the configuration and migration details](SUBWORKFLOW_PATTERNS.md#migrating-legacy-per-item-calls).
 
 ---
 
@@ -187,7 +184,7 @@ For tool naming, descriptions, and the binary-input workaround, see **n8n-agents
 | Sub-workflow named/described as pure that quietly writes state | Callers can't reason about retry/idempotency; the side effect ambushes them | Make the side effect part of the contract, or move it out |
 | Sub-workflow with no `description` | Won't be found in future searches; nobody knows what it does | Set `description` with input/output shape + keywords |
 | Name like `Helper 3` / no prefix | Doesn't say what it does, matches no prefix search | Verb-first prefix (`Subworkflow:`, `<Domain>:`, `Tool:`) |
-| `mode: all` on a body that assumes one item | Aggregates all inputs into one result instead of one-per-input | `mode: each` (and skip the internal Loop Over Items) |
+| One direct call to a body that assumes one item | Aggregates the entire set into one result | Wrap the call in a batch-size-1 Loop Over Items in the caller |
 | Renaming a live input field without migrating callers | Callers send the old name → body sees `undefined`, no error anywhere | Migrate every caller in the same change; verify with `validate_workflow` |
 | 30-node workflow with no extraction | Hard to read, test, and replace | Extract logical sections into sub-workflows |
 
@@ -209,7 +206,7 @@ What the MCP **can** do: build the sub-workflow and its callers (`n8n_update_par
 
 | File | Read when |
 |---|---|
-| **SUBWORKFLOW_PATTERNS.md** | `mode: all` vs `each` in depth, splitting by input shape (the N+1 worked example), fire-and-forget parallelization with Data Table polling |
+| **SUBWORKFLOW_PATTERNS.md** | Caller-side loops and v3 migration, splitting by input shape (the N+1 worked example), nonwaiting dispatch with Data Table polling |
 | **NAMING_AND_DISCOVERY.md** | Naming a new sub-workflow, the verb-first prefix convention, searching for existing ones, writing a discoverable description |
 
 ---
@@ -241,8 +238,8 @@ Before shipping a sub-workflow:
 - [ ] **Description** documents input/output shape and carries searchable keywords
 - [ ] **Returns a natural, consistent shape** via a final `Return` Set node — not a storage shape
 - [ ] **Expected failures** return `{ ok: false, error }`; only unexpected ones throw
-- [ ] **Caller `mode`** is `each` if the body assumes a single item (not an internal Loop Over Items)
-- [ ] **`waitForSubWorkflow`** is set deliberately (`false` only with a completion-tracking mechanism)
+- [ ] **Caller uses `mode: once`** and wraps the call in a batch-size-1 loop when the body expects one item
+- [ ] **`waitForSubWorkflow`** matches the caller's return contract. Track completion separately when needed.
 - [ ] **Stateful sub-workflows** declare their side effect in name + description — no accidental state
 - [ ] **Validated** with `validate_workflow`; tested in isolation with `n8n_test_workflow`
 
