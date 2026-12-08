@@ -484,7 +484,9 @@ These sit at the top level of the node object, next to `parameters`, not inside 
 | `onError`, `retryOnFail`, `maxTries`, `waitBetweenTries` | error routing and retries | see `n8n-error-handling` |
 
 - `alwaysOutputData` only fills output 0, and only when it is empty; it doesn't run on the
-  error path.
+  error path. On multi-output nodes (If, Switch) n8n ≥ 3.0 adds the empty item only when
+  **every** output is empty. Before 3.0 it filled output 0 even when another output had data,
+  which sent items down both branches.
 - Set notes in the same `addNode` / `updateNode` operation that adds the Code or HTTP
   Request node: `{"type": "updateNode", "nodeName": "Parse rows", "updates": {"notes":
   "Why Code: Extract From File considered — fixed-width format", "notesInFlow": true}}`.

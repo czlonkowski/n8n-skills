@@ -775,7 +775,7 @@ Use this checklist before deploying Code nodes:
 | "Unexpected end of input" | Unbalanced quotes/brackets in your JS | Escape strings or use backtick template literals |
 | "UnsupportedFunctionError ... httpRequestWithAuthentication" | Auth helper blocked in task runner | Use HTTP Request node + credential, or sub-workflow pattern (Error #6) |
 | "$env is not defined" | `N8N_BLOCK_ENV_ACCESS_IN_NODE=true` | Route secrets through credentials, not `$env` (Error #7) |
-| "Cannot find module 'crypto'" | `require()` allowlist not set | Move logic out of Code node, or set `N8N_RUNNERS_ALLOWED_BUILT_IN_MODULES` |
+| "Cannot find module 'crypto'" | `require()` allowlist not set | Move logic out of Code node (Crypto node for hashing), or allowlist it in `NODE_FUNCTION_ALLOW_BUILTIN` (external runners: in the sidecar's `/etc/n8n-task-runners.json`) |
 
 ---
 

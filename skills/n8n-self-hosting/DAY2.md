@@ -1,6 +1,8 @@
 # Day-2: update, back up, restore
 
 Operating the instance after it's live. All commands run from `<DATA_FOLDER>` on the box.
+Major jumps (n8n 2.x → 3.x, a Postgres major) are forward-only and have their own recipe in
+**`UPGRADE.md`** — this file covers the routine within 3.x.
 
 ## Update the n8n image
 
@@ -9,19 +11,27 @@ it deliberately rather than chasing `:latest`.
 
 ```bash
 cd <DATA_FOLDER>
-# (optional) bump N8N_IMAGE_TAG in .env to a specific version first
+docker compose exec n8n n8n --version   # read the LIVE version first — someone may have updated it
+# bump N8N_IMAGE_TAG in .env to the new 3.x version (it drives n8n AND the runners), then:
 docker compose pull
-docker compose up -d           # recreates only changed services; volumes/data persist
+docker compose config -q
+docker compose up -d --remove-orphans   # recreates only changed services; volumes/data persist
 docker compose exec n8n n8n --version
 ```
+
+If the new version is a different **major** (e.g. 4.x), stop: read its breaking changes and the
+Migration Report first, as `UPGRADE.md` does for 3.x.
 
 (The docs' own sequence inserts `docker compose down` between `pull` and `up -d`; skipping it as
 above avoids the full-stack teardown and is equally safe for data — either works.)
 
 - **Queue mode:** `pull` + `up -d` updates main and workers together — keep them on the **same
   version** (a mixed-version cluster misbehaves).
-- **External task runners:** the `n8nio/runners` sidecar(s) must move to exactly the same
-  version. Drive both images from `N8N_IMAGE_TAG` so one bump updates both. If you mounted a
+- **Reboot trap:** don't reboot the host between `pull` and `up -d`. Containers with a
+  `restart:` policy come back from the *old* image. Run `up -d` first (or
+  `docker compose rm -sf` the n8n services before rebooting).
+- **Task runners:** the `n8nio/runners` sidecar(s) must move to exactly the same version. The
+  templates drive both images from `N8N_IMAGE_TAG`, so one bump updates both. If you mounted a
   custom `n8n-task-runners.json`, diff it against the new image's default first
   (`docker run --rm --entrypoint cat n8nio/runners:<new-tag> /etc/n8n-task-runners.json`). A
   stale copy can silently drop env vars that a newer launcher passes to the runners. See
@@ -33,7 +43,11 @@ above avoids the full-stack teardown and is equally safe for data — either wor
   ran* during the update. n8n auto-runs migrations on boot and they are forward-only — the docs
   document no downgrade path — so once the new version has booted against the DB, a clean
   rollback means old image tag **plus restoring the pre-update DB backup**. This is why the
-  backup below comes *before* the update, not after it breaks.
+  backup below comes *before* the update, not after it breaks. Don't stop n8n while the log
+  says `Migrations in progress, please do NOT stop the process`.
+- **After the restart, read the deprecation block** n8n prints at boot
+  (`docker compose logs n8n | grep -A20 -i deprecation`). Each line names a variable to rename
+  or delete before the next major removes it.
 - Update deliberately but regularly (docs suggest at least monthly, so you never jump many
   versions at once) and read the release notes for breaking changes before **every** update, not
   just majors. For instances a business depends on, docs recommend trying the update on a
@@ -62,7 +76,7 @@ docker compose up -d --no-deps n8n            # recreate just this service
   so reverting is one `cp` rather than a reconstruction from memory.
 - **Queue mode: decide whether the var is behavioural.** If it changes how n8n behaves rather
   than what public URL it serves, it belongs in the `x-n8n-env` anchor and the workers need
-  recreating too (`docker compose up -d --no-deps n8n n8n-worker`). Re-run the parity diff from
+  recreating too (`docker compose up -d --no-deps n8n n8n-worker-1 n8n-worker-2`). Re-run the parity diff from
   `QUEUE_MODE.md` afterwards — that check is what turns "I think I set it" into "it's set
   everywhere it needs to be".
 - **Never restart to apply a changed `N8N_ENCRYPTION_KEY`.** That doesn't re-key anything; it
@@ -81,6 +95,8 @@ Two things, and they're only useful **together**:
      `N8N_DEFAULT_BINARY_DATA_MODE=database`, binary data is **inside Postgres**, so the dump
      covers it — the `n8n_storage` tar below is belt-and-braces for `~/.n8n` itself (config,
      including any auto-generated key).
+   - **Before an upgrade**, also keep timestamped copies of `.env` and `docker-compose.yml`
+     (and a provider snapshot if the host has one), so a rollback is a restore, not a rebuild.
 
 ### Single (SQLite) — snapshot the volume
 
@@ -106,6 +122,10 @@ docker run --rm -v n8n_storage:/data -v "$PWD":/backup alpine \
 ```
 
 Schedule these (cron) and copy the artifacts off the machine. Test a restore at least once.
+Plain SQL dumps (above) stream in and out over `psql`. A custom-format dump (`pg_dump -Fc`, used
+in `UPGRADE.md`) must be copied into the container before you `pg_restore` it, because
+`pg_restore -j` can't read stdin. On a dump that runs for minutes, use `tmux` or `systemd-run` so
+an SSH drop doesn't kill it.
 
 ### Alternative: CLI export (portable, human-readable)
 
@@ -157,6 +177,10 @@ df -h                             # host disk (watch execution data + binary gro
 
 If disk creeps up, tighten execution pruning (`EXECUTIONS_DATA_MAX_AGE` /
 `EXECUTIONS_DATA_PRUNE_MAX_COUNT`; defaults 336 h / 10 000 — the templates set them explicitly).
+The two caps interact: whichever bites first wins. A busy instance doing ~10 000 executions a
+day with a 20 000 count cap keeps only ~2 days of history despite `MAX_AGE=336`. Size the count
+from executions/day × the days you want, and check what the DB actually holds
+(`select min("startedAt") from execution_entity`).
 In single mode also confirm `N8N_DEFAULT_BINARY_DATA_MODE=filesystem` so run payloads aren't
 bloating SQLite; in queue mode binary data intentionally lives in Postgres, so pruning is what
 bounds it.
@@ -169,7 +193,8 @@ Going further (all optional):
 - **Prometheus** — `N8N_METRICS=true` exposes `/metrics` **unauthenticated**; since Caddy proxies
   everything, that would be public — keep it off, or block `/metrics` in the Caddyfile first:
   <https://docs.n8n.io/deploy/host-n8n/configure-n8n/basic-configuration/configuration-examples/enable-prometheus-metrics>.
-- **Health/monitoring endpoints** — `/healthz` (process up) vs `/healthz/readiness` (DB ready):
+- **Health/monitoring endpoints** — `/healthz` (process up) vs `/healthz/readiness` (DB ready;
+  on queue workers also Redis, with `QUEUE_HEALTH_CHECK_ACTIVE=true`):
   <https://docs.n8n.io/deploy/host-n8n/keep-n8n-running/monitor-n8n>.
 - **Periodic security audit** — `docker compose exec -u node n8n n8n audit` (or the
   `n8n_audit_instance` MCP tool from the n8n-mcp pack):

@@ -1,6 +1,6 @@
 # n8n Code Python Skill
 
-Guidance for writing **native Python** in n8n Code nodes (`language: "pythonNative"`, n8n 2.x).
+Guidance for writing **native Python** in n8n Code nodes (`language: "pythonNative"`, n8n ≥ 2.0, including 3.x).
 
 ---
 

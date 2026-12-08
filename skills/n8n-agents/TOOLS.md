@@ -26,9 +26,9 @@ The default for anything beyond one node. Any workflow becomes a tool with typed
 
 The canonical n8n way to build agent capabilities. → **SUBWORKFLOW_AS_TOOL.md**
 
-### 3. HTTP Request Tool (`@n8n/n8n-nodes-langchain.toolHttpRequest`)
+### 3. HTTP Request Tool (`n8n-nodes-base.httpRequestTool`)
 
-A wrapper around the HTTP Request node exposing its parameters to the agent.
+The HTTP Request node's tool variant, connected to the agent's Tool input, with its parameters agent-fillable via `$fromAI()`. Don't use the older LangChain node `@n8n/n8n-nodes-langchain.toolHttpRequest`: n8n 3.0 removed it, so a workflow that still contains it fails to run and won't activate. Replace it with this node.
 
 - **Pros**: any HTTP API becomes a tool with one node.
 - **Cons**: HTTP only. Auth/retry/error handling are yours to wire.

@@ -123,7 +123,7 @@ wins. Don't run both; pick one source of truth.
 The overwrite only supplies the app identity. The OAuth app itself still has to be correct:
 
 - **Redirect URI** on the OAuth client must be exactly
-  `https://<your-n8n-host>/rest/oauth2-credential/callback`. Get `WEBHOOK_URL` /
+  `https://<your-n8n-host>/rest/oauth2-credential/callback`. Get `N8N_WEBHOOK_URL` /
   `N8N_EDITOR_BASE_URL` wrong and n8n will generate a `localhost` callback that never matches.
 - **Consent screen publishing status.** An *External* app left in *Testing* issues refresh
   tokens that expire after 7 days. On a per-user client that is one person's annoyance; behind a

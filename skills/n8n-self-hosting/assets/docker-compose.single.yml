@@ -1,7 +1,9 @@
-# n8n — SINGLE / regular mode (one main process, SQLite, Caddy auto-TLS).
+# n8n 3.x — SINGLE / regular mode (one main process, SQLite, Caddy auto-TLS)
+# plus an external task-runner sidecar (n8nio/runners) for Code nodes.
 # Good for a single user / light-to-moderate load. For horizontal scale or
 # heavy execution volume, use docker-compose.queue.yml instead.
 #
+# Written for n8n 3.x. Do not apply it to a 2.x instance — upgrade first (DAY2.md).
 # Secrets come ONLY from the .env file in this directory — never inline them here.
 # n8n is NOT published on the host; Caddy reaches it over the private network.
 
@@ -27,32 +29,42 @@ services:
       - n8n_net
 
   n8n:
-    image: docker.n8n.io/n8nio/n8n:${N8N_IMAGE_TAG:-stable}
+    # The SAME tag drives the runner sidecar below — n8n and n8nio/runners must
+    # be the exact same version. Pin a real version in .env (SKILL.md step 4).
+    image: docker.n8n.io/n8nio/n8n:${N8N_IMAGE_TAG:?set N8N_IMAGE_TAG in .env}
     restart: unless-stopped
     # NOTE: intentionally NO `ports:` mapping — n8n stays on the private network
-    # and is only reachable through Caddy. Do not publish 5678 to the host.
+    # and is only reachable through Caddy. Do not publish 5678 (or 5679) to the host.
     environment:
       # --- public URL / reverse proxy ---
       - N8N_HOST=${SUBDOMAIN}.${DOMAIN_NAME}
       - N8N_PORT=5678
       - N8N_PROTOCOL=https
       - N8N_EDITOR_BASE_URL=https://${SUBDOMAIN}.${DOMAIN_NAME}/
-      - WEBHOOK_URL=https://${SUBDOMAIN}.${DOMAIN_NAME}/
+      # N8N_WEBHOOK_URL replaced WEBHOOK_URL (n8n >= 2.30); the old name only logs a deprecation.
+      - N8N_WEBHOOK_URL=https://${SUBDOMAIN}.${DOMAIN_NAME}/
       - N8N_PROXY_HOPS=1
       - GENERIC_TIMEZONE=${GENERIC_TIMEZONE}
       - TZ=${GENERIC_TIMEZONE}
       - NODE_ENV=production
-      # --- the encryption key: set explicitly + BACK IT UP (see security.md) ---
-      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY}
+      # --- the encryption key: set explicitly + BACK IT UP (see SECURITY.md) ---
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY:?set N8N_ENCRYPTION_KEY in .env}
       # --- secure defaults ---
       - N8N_SECURE_COOKIE=true
       - N8N_DIAGNOSTICS_ENABLED=false
       - N8N_PERSONALIZATION_ENABLED=false
       - N8N_HIRING_BANNER_ENABLED=false
       - N8N_BLOCK_ENV_ACCESS_IN_NODE=true
-      - N8N_RUNNERS_ENABLED=true
-      # Python Code nodes (and real code isolation) need task runners in EXTERNAL mode:
-      # an n8nio/runners sidecar on the same tag. The stock image has no Python 3. See TASK_RUNNERS.md.
+      # --- task runners: EXTERNAL mode (internal is deprecated since 3.0) ---
+      # Code nodes (JS and Python) run in the `task-runners` sidecar. The stock
+      # n8n image has no Python, so this is also what makes Python Code nodes work.
+      - N8N_RUNNERS_MODE=external
+      - N8N_RUNNERS_BROKER_LISTEN_ADDRESS=0.0.0.0     # default 127.0.0.1 is unreachable from the sidecar
+      - N8N_RUNNERS_AUTH_TOKEN=${N8N_RUNNERS_AUTH_TOKEN:?set N8N_RUNNERS_AUTH_TOKEN in .env}
+      # Code-node task timeout dropped from 300 s to 60 s in 3.0. Raise it (here AND
+      # on the sidecar) only if Code nodes legitimately run longer.
+      # - N8N_RUNNERS_TASK_TIMEOUT=300
+      # --- binary data on disk (default in regular mode; explicit for clarity) ---
       - N8N_DEFAULT_BINARY_DATA_MODE=filesystem
       # --- optional backend modules (opt-in; off unless listed) ---
       # e.g. `agents` for the Agents feature. Uncomment to enable.
@@ -65,7 +77,28 @@ services:
       # - N8N_PUBLIC_API_DISABLED=true
     volumes:
       - n8n_data:/home/node/.n8n
-      - ${DATA_FOLDER}/local_files:/files
+      # Host folder for the Read/Write Files node. Mounted at ~/.n8n-files because
+      # that is the only path file nodes may touch by default
+      # (N8N_RESTRICT_FILE_ACCESS_TO=~/.n8n-files). chown it to 1000:1000 on the host.
+      - ${DATA_FOLDER}/local_files:/home/node/.n8n-files
+    networks:
+      - n8n_net
+
+  # External task runner: launcher + JavaScript runner + Python runner.
+  # Same tag as n8n, always. Module allowlists live in its launcher config
+  # (/etc/n8n-task-runners.json), not in env vars — see TASK_RUNNERS.md.
+  task-runners:
+    image: n8nio/runners:${N8N_IMAGE_TAG:?set N8N_IMAGE_TAG in .env}
+    restart: unless-stopped
+    environment:
+      - N8N_RUNNERS_TASK_BROKER_URI=http://n8n:5679
+      - N8N_RUNNERS_AUTH_TOKEN=${N8N_RUNNERS_AUTH_TOKEN:?set N8N_RUNNERS_AUTH_TOKEN in .env}
+      - GENERIC_TIMEZONE=${GENERIC_TIMEZONE}
+      # - N8N_RUNNERS_TASK_TIMEOUT=300               # keep equal to the value on n8n
+    # volumes:                                       # only when allowlisting modules (TASK_RUNNERS.md)
+    #   - ./n8n-task-runners.json:/etc/n8n-task-runners.json:ro
+    depends_on:
+      - n8n
     networks:
       - n8n_net
 
