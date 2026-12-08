@@ -21,7 +21,8 @@
 		header_up X-Forwarded-For {http.request.header.X-Forwarded-For}
 	}
 
-	# Baseline security headers.
+	# Baseline security headers. No Content-Security-Policy here: n8n 3.x sends
+	# its own nonce-based CSP, and a second policy from the proxy can break the editor.
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"

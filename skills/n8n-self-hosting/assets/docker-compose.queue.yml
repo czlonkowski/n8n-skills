@@ -1,8 +1,13 @@
-# n8n — QUEUE mode (main + Redis + Postgres + N workers), Caddy auto-TLS.
+# n8n 3.x — QUEUE mode (main + Redis + Postgres + worker/runner pairs), Caddy auto-TLS.
 # Use for horizontal scale / high execution volume. Requires Postgres (SQLite
 # is not supported in queue mode). The SAME N8N_ENCRYPTION_KEY must reach the
 # main AND every worker — the `x-n8n-env` anchor guarantees that here.
 #
+# Mirrors the topology of n8n's own reference compose (n8n-io/n8n-hosting,
+# withPostgresAndWorker): every n8n process (main and each worker) gets its own
+# n8nio/runners sidecar, because a runner connects to exactly one broker.
+#
+# Written for n8n 3.x. Do not apply it to a 2.x instance — upgrade first (DAY2.md).
 # Secrets come ONLY from the .env file in this directory — never inline them here.
 # main/workers/postgres/redis stay on the private network; only Caddy is public.
 
@@ -11,14 +16,15 @@
 #
 # This is the single most important structural rule in this file: main and
 # workers must agree on how n8n BEHAVES (database, queue, encryption key,
-# enabled modules, binary-data mode). They differ only in that the main also
-# serves the public UI. So anything behavioural goes HERE, and the main merges
-# this block and adds its public-URL vars on top — see the `n8n` service.
+# enabled modules, binary-data mode, task runners). They differ only in that
+# the main also serves the public UI. So anything behavioural goes HERE, and
+# the main merges this block and adds its public-URL vars on top.
 #
 # If you add a behavioural flag to the main's own `environment:` instead of
 # here, the workers silently keep the old behaviour. Because workers are what
-# actually execute your workflows, the failure shows up at runtime, in one node,
-# long after deploy. Add it here.
+# actually execute your workflows (manual "Execute workflow" runs included —
+# in 3.x they always go to workers), the failure shows up at runtime, in one
+# node, long after deploy. Add it here.
 # ---------------------------------------------------------------------------
 x-n8n-env: &n8n-env
   # --- database (shared Postgres) ---
@@ -33,9 +39,9 @@ x-n8n-env: &n8n-env
   QUEUE_BULL_REDIS_HOST: redis
   QUEUE_BULL_REDIS_PORT: "6379"
   QUEUE_HEALTH_CHECK_ACTIVE: "true"
-  OFFLOAD_MANUAL_EXECUTIONS_TO_WORKERS: "true"
+  # (OFFLOAD_MANUAL_EXECUTIONS_TO_WORKERS is gone in 3.x — manual runs always go to workers.)
   # --- the encryption key: identical for main + all workers; BACK IT UP ---
-  N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+  N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?set N8N_ENCRYPTION_KEY in .env}
   # --- timezone ---
   GENERIC_TIMEZONE: ${GENERIC_TIMEZONE}
   TZ: ${GENERIC_TIMEZONE}
@@ -45,12 +51,16 @@ x-n8n-env: &n8n-env
   N8N_PERSONALIZATION_ENABLED: "false"
   N8N_HIRING_BANNER_ENABLED: "false"
   N8N_BLOCK_ENV_ACCESS_IN_NODE: "true"
-  N8N_RUNNERS_ENABLED: "true"
-  # Python Code nodes (and real code isolation) need task runners in EXTERNAL mode:
-  # one n8nio/runners sidecar PER WORKER, same tag. That replaces `replicas`. See TASK_RUNNERS.md.
+  # --- task runners: EXTERNAL mode (internal is deprecated since 3.0) ---
+  # Every n8n process is its own broker; each one below has a matching sidecar.
+  N8N_RUNNERS_MODE: external
+  N8N_RUNNERS_BROKER_LISTEN_ADDRESS: 0.0.0.0
+  N8N_RUNNERS_AUTH_TOKEN: ${N8N_RUNNERS_AUTH_TOKEN:?set N8N_RUNNERS_AUTH_TOKEN in .env}
+  # Default dropped from 300 s to 60 s in 3.0; raise here AND in x-runner if needed.
+  # N8N_RUNNERS_TASK_TIMEOUT: "300"
   # Queue mode does NOT support filesystem binary mode — binary data lives in
-  # Postgres (`database`) so main + workers all see it. S3/Azure external
-  # storage needs an Enterprise license — see QUEUE_MODE.md.
+  # Postgres (`database`, the queue-mode default) so main + workers all see it.
+  # S3/Azure external storage needs a paid license — see QUEUE_MODE.md.
   N8N_DEFAULT_BINARY_DATA_MODE: database
   # Pruning is what keeps the DB bounded now that executions AND binary data
   # live in Postgres (on by default upstream; made explicit + raised count).
@@ -58,15 +68,16 @@ x-n8n-env: &n8n-env
   EXECUTIONS_DATA_MAX_AGE: "336"
   EXECUTIONS_DATA_PRUNE_MAX_COUNT: "50000"
   # --- optional backend modules (opt-in; NOT enabled by default upstream) ---
-  # e.g. `agents` for the Agents feature. Uncomment on main AND workers by
-  # virtue of living here — a module enabled only on the main makes the
-  # feature visible in the UI while every execution that touches it fails on
-  # a worker. See QUEUE_MODE.md → "Optional modules".
+  # e.g. `agents` for the Agents feature. Living here, it reaches main AND
+  # workers — a module enabled only on the main makes the feature visible in
+  # the UI while every execution that touches it fails on a worker.
+  # See QUEUE_MODE.md → "Optional modules".
   # N8N_ENABLED_MODULES: agents
 
 # Image/volumes/networking shared by the main and the workers.
 x-n8n: &n8n
-  image: docker.n8n.io/n8nio/n8n:${N8N_IMAGE_TAG:-stable}
+  # The SAME tag drives every runner sidecar (x-runner) — they must match exactly.
+  image: docker.n8n.io/n8nio/n8n:${N8N_IMAGE_TAG:?set N8N_IMAGE_TAG in .env}
   restart: unless-stopped
   environment: *n8n-env
   volumes:
@@ -78,6 +89,22 @@ x-n8n: &n8n
       condition: service_healthy
   networks:
     - n8n_net
+
+# One task-runner sidecar = launcher + JS runner + Python runner, bound to ONE
+# broker (set N8N_RUNNERS_TASK_BROKER_URI per service). Module allowlists live
+# in /etc/n8n-task-runners.json inside it — see TASK_RUNNERS.md.
+x-runner: &runner
+  image: n8nio/runners:${N8N_IMAGE_TAG:?set N8N_IMAGE_TAG in .env}
+  restart: unless-stopped
+  networks:
+    - n8n_net
+  # volumes:                                   # only when allowlisting modules
+  #   - ./n8n-task-runners.json:/etc/n8n-task-runners.json:ro
+
+x-runner-env: &runner-env
+  N8N_RUNNERS_AUTH_TOKEN: ${N8N_RUNNERS_AUTH_TOKEN:?set N8N_RUNNERS_AUTH_TOKEN in .env}
+  GENERIC_TIMEZONE: ${GENERIC_TIMEZONE}
+  # N8N_RUNNERS_TASK_TIMEOUT: "300"            # keep equal to the value in x-n8n-env
 
 services:
   caddy:
@@ -100,9 +127,12 @@ services:
       - n8n_net
 
   postgres:
-    # n8n supports "actively maintained" Postgres versions — 16 is fine through ~2028;
-    # revisit the pin when it nears EOL.
-    image: postgres:16
+    # The major version is a .env knob ON PURPOSE, with no default: a Postgres
+    # major cannot be changed by bumping the image — the server refuses to start
+    # on a data directory from another major. New installs: 18. Existing installs:
+    # keep the major the data dir was created with until you run the dump/restore
+    # upgrade in DAY2.md. n8n supports 17 and 18 (16 only until ~Feb 2027).
+    image: postgres:${POSTGRES_IMAGE_TAG:?set POSTGRES_IMAGE_TAG in .env (major of the existing data dir; 18 for new installs)}
     restart: unless-stopped
     environment:
       # POSTGRES_USER/PASSWORD = the superuser; the non-root pair is what n8n
@@ -112,6 +142,10 @@ services:
       - POSTGRES_DB
       - POSTGRES_NON_ROOT_USER
       - POSTGRES_NON_ROOT_PASSWORD
+      # postgres:18 moved its default data dir to /var/lib/postgresql/18/docker.
+      # Pinning PGDATA keeps the mount below valid on every major (harmless on <=17,
+      # where it is already the default).
+      - PGDATA=/var/lib/postgresql/data
     volumes:
       - db_storage:/var/lib/postgresql/data
       - ./init-data.sh:/docker-entrypoint-initdb.d/init-data.sh:ro
@@ -137,9 +171,9 @@ services:
       - n8n_net
 
   # The main process: editor UI, REST API, triggers/timers, receives webhooks.
-  # It enqueues executions; it does not run them (workers do). It merges the
-  # common environment and adds ONLY the public-URL / reverse-proxy vars —
-  # those are the one legitimate reason for the main to differ from a worker.
+  # It enqueues executions; workers run them. It merges the common environment
+  # and adds ONLY the public-URL / reverse-proxy vars — the one legitimate
+  # reason for the main to differ from a worker.
   n8n:
     <<: *n8n
     # No `ports:` — reached only through Caddy.
@@ -150,21 +184,51 @@ services:
       N8N_PORT: "5678"
       N8N_PROTOCOL: https
       N8N_EDITOR_BASE_URL: https://${SUBDOMAIN}.${DOMAIN_NAME}/
-      WEBHOOK_URL: https://${SUBDOMAIN}.${DOMAIN_NAME}/
+      # N8N_WEBHOOK_URL replaced WEBHOOK_URL (n8n >= 2.30); the old name only logs a deprecation.
+      N8N_WEBHOOK_URL: https://${SUBDOMAIN}.${DOMAIN_NAME}/
       N8N_PROXY_HOPS: "1"
       N8N_SECURE_COOKIE: "true"
       # Optionally cap instance-wide concurrent production executions:
       # N8N_CONCURRENCY_PRODUCTION_LIMIT: "15"
 
-  # Workers execute the queued workflows. They take the common environment
-  # unchanged from the anchor — that is the point: whatever the main does
-  # behaviourally, they do too. Scale by raising `replicas` (or run
-  # `docker compose up -d --scale n8n-worker=N`). Concurrency is per-worker.
-  n8n-worker:
+  n8n-runner:
+    <<: *runner
+    environment:
+      <<: *runner-env
+      N8N_RUNNERS_TASK_BROKER_URI: http://n8n:5679
+    depends_on:
+      - n8n
+
+  # Workers execute the queued workflows, taking the common environment
+  # unchanged from the anchor. Concurrency is per worker.
+  #
+  # Scale by adding a worker + runner PAIR (copy n8n-worker-2 / n8n-worker-2-runner
+  # and bump the number) — NOT with `deploy.replicas` or `--scale`: a runner sidecar
+  # attaches to one broker, so replicas behind one DNS name leave every worker but
+  # one without a runner, and their Code nodes time out. When you remove or rename
+  # workers, run `docker compose up -d --remove-orphans` so stale workers stop
+  # pulling jobs.
+  n8n-worker-1:
     <<: *n8n
     command: worker --concurrency=5
-    deploy:
-      replicas: 2
+  n8n-worker-1-runner:
+    <<: *runner
+    environment:
+      <<: *runner-env
+      N8N_RUNNERS_TASK_BROKER_URI: http://n8n-worker-1:5679
+    depends_on:
+      - n8n-worker-1
+
+  n8n-worker-2:
+    <<: *n8n
+    command: worker --concurrency=5
+  n8n-worker-2-runner:
+    <<: *runner
+    environment:
+      <<: *runner-env
+      N8N_RUNNERS_TASK_BROKER_URI: http://n8n-worker-2:5679
+    depends_on:
+      - n8n-worker-2
 
 # Volume names are pinned (`name:`) so they're stable regardless of the project
 # directory — the backup/restore commands in DAY2.md reference these exact names.

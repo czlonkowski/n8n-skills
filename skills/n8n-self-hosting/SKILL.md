@@ -1,14 +1,19 @@
 ---
 name: n8n-self-hosting
-description: Deploy a production self-hosted n8n end-to-end to a fresh Linux VM over SSH, using Docker Compose behind a Caddy reverse proxy with automatic HTTPS. Use whenever the user wants to self-host, install, provision, or deploy n8n on their own server/VPS (Hetzner, DigitalOcean, AWS EC2, bare metal) — single/regular mode or queue mode with workers — or to update, back up, restore, or harden such an instance, or make Python Code nodes run on it (task runners). For SELF-HOSTED n8n (Docker), not n8n Cloud and not building workflows. The skill makes the agent ask single-vs-queue first, collect domain/SSH/timezone inputs, generate fresh secrets on the box, and bring the stack up with TLS. Trigger on "deploy n8n", "self-host n8n", "n8n docker compose", "n8n queue mode / workers", "n8n reverse proxy / SSL", "back up / update my n8n", "Python runner unavailable" / "n8nio/runners sidecar", or "we don't want to give every user the OAuth client secret" / "enable Sign in with Google" (credential overwrites).
+description: Deploy a production self-hosted n8n 3.x end-to-end to a fresh Linux VM over SSH — Docker Compose behind Caddy with automatic HTTPS and external task runners. Use whenever the user wants to self-host, install, provision, or deploy n8n on their own server/VPS (Hetzner, DigitalOcean, AWS EC2, bare metal) — single mode or queue mode with workers — or to update, upgrade (2.x → 3.x, Postgres 16 → 17/18), back up, restore, or harden it, or make Python Code nodes run on it. For SELF-HOSTED n8n (Docker), not n8n Cloud and not building workflows. The agent asks single-vs-queue first, collects domain/SSH/timezone inputs, pins the version, generates fresh secrets on the box, and brings the stack up with TLS. Trigger on "deploy/self-host n8n", "n8n docker compose", "queue mode / workers", "reverse proxy / SSL", "back up / update / upgrade my n8n", "Migration Report", "Postgres 16 is outside the supported range", "Python runner unavailable", or "enable Sign in with Google" / shared OAuth app (credential overwrites).
 ---
 
 # Deploying self-hosted n8n
 
 This skill takes a **fresh Linux VM** (Ubuntu/Debian, root or sudo SSH) to a **running,
-HTTPS, production n8n** via Docker Compose behind **Caddy** (automatic Let's Encrypt TLS).
-It is for **self-hosted n8n on Docker** — not n8n Cloud, and not for building workflows
-(that's the rest of this pack).
+HTTPS, production n8n 3.x** via Docker Compose behind **Caddy** (automatic Let's Encrypt
+TLS), with Code nodes in an external **task-runner sidecar**. It is for **self-hosted n8n on
+Docker** (since 3.0 the only supported way to run n8n) — not n8n Cloud, and not for
+building workflows (that's the rest of this pack).
+
+**Already running n8n?** Read the live version first (`docker compose exec n8n n8n
+--version`). A 2.x instance goes to **`UPGRADE.md`** before anything else — the templates
+here are 3.x-only and must not be re-applied to a 2.x box.
 
 Two deployment modes. The architectures differ, so **pick the mode before doing anything**.
 
@@ -22,8 +27,8 @@ Do not guess. Ask, then commit to one:
 
 | | **Single / regular** | **Queue** |
 |---|---|---|
-| Processes | one n8n | main + N workers |
-| Extra services | none (SQLite) | Redis (queue) + Postgres (DB) |
+| Processes | one n8n + its runner sidecar | main + N workers, each with its own runner sidecar |
+| Extra services | none (SQLite) | Redis (queue) + Postgres 18 (DB) |
 | Executes workflows | in the main process | on workers, in parallel |
 | Good for | 1 user, light/moderate load, simplest ops | high volume, heavy/long executions, horizontal scale |
 | Compose | `assets/docker-compose.single.yml` | `assets/docker-compose.queue.yml` |
@@ -64,11 +69,30 @@ A misstep here leaks client credentials. Be diligent:
   unless listed in `N8N_ENABLED_MODULES`. Ask only if the user brings one up; if they do, read
   the modules section of `QUEUE_MODE.md` before enabling it, because in queue mode it has to
   reach the workers as well.
-- **Python Code nodes / who edits workflows** — ask *"Will workflows use Python Code nodes, or
-  will anyone besides you edit workflows?"* A yes to either means task runners in **external
-  mode**: a `n8nio/runners` sidecar (one per worker in queue mode). The stock `n8nio/n8n` image has
-  no Python 3, so in the default internal mode every Python Code node fails with `Python runner
-  unavailable: Python 3 is missing from this system`. Read `TASK_RUNNERS.md` before step 3.
+- **Python Code nodes** — nothing to decide: both templates run task runners in **external
+  mode** (internal mode is deprecated since 3.0), so Python works out of the box. Only ask
+  which Python/JS **modules** workflows need to import: every Python import, even `json`, is
+  blocked until allowlisted (`TASK_RUNNERS.md`).
+
+### Variant: a host you don't control (no sudo, existing reverse proxy)
+
+Sometimes the account is in the `docker` group but has no sudo, and the host already runs its
+own nginx/Apache on 80/443. Compose works fine; adapt the rest instead of fighting the host:
+
+- **Drop the `caddy` service** and publish n8n on loopback only — `ports: ["127.0.0.1:5678:5678"]`
+  — for the host's proxy to forward to. Keep `N8N_PROXY_HOPS=1` and the HTTPS URL vars.
+- The host proxy must forward **websockets** (`Upgrade`/`Connection` headers) and
+  `X-Forwarded-*`. If you can't read its config, probe it:
+  `curl -si -H 'Connection: Upgrade' -H 'Upgrade: websocket' https://<fqdn>/rest/push | head -1`.
+  A 401 from n8n means the upgrade reaches n8n. "Connection lost" in the editor means the
+  proxy strips the headers.
+- **You can't `chown` without sudo**, but the docker group can:
+  `docker run --rm -v "$PWD/local_files":/d alpine chown 1000:1000 /d`.
+- Firewall, proxy config and cron belong to the host owner. `crontab -l` printing
+  "no crontab" doesn't prove you may use cron. List what you couldn't verify (firewall,
+  websocket path, backup schedule) in the hand-off instead of assuming it.
+- Back up the encryption key off-box without echoing it into the transcript, e.g. by piping it
+  straight into the operator's password manager or keychain.
 
 ## The deploy flow
 
@@ -104,15 +128,25 @@ detail; `SECURITY.md` covers secret generation and hardening; `DAY2.md` covers u
   - `Caddyfile` → `<DATA_FOLDER>/caddy_config/Caddyfile`
   - **queue only:** `init-data.sh` → `<DATA_FOLDER>/init-data.sh`, then `chmod +x` it
   - the matching `.env.*.example` → `<DATA_FOLDER>/.env`
-- **External task runners (Python):** add the runner env vars and the `task-runners` sidecar to
-  the compose now (`TASK_RUNNERS.md` has the snippet for each mode). Generate
-  `N8N_RUNNERS_AUTH_TOKEN` in step 4 with the other secrets.
+- `chown 1000:1000 <DATA_FOLDER>/local_files` — it is mounted at `/home/node/.n8n-files`,
+  the only path the Read/Write Files node may use by default, and n8n runs as uid 1000.
+- Task runners need nothing extra here: the sidecar(s) are already in both templates.
 
 ### 4. Fill `.env` + generate secrets
 - Set `DATA_FOLDER`, `DOMAIN_NAME`, `SUBDOMAIN`, `SSL_EMAIL`, `GENERIC_TIMEZONE`.
+- **Pin the version** — `N8N_IMAGE_TAG` drives both the n8n and the runners image, which must
+  match exactly, so resolve today's stable version number instead of leaving a moving tag:
+  ```bash
+  V=$(docker run --rm docker.n8n.io/n8nio/n8n:stable --version)   # e.g. 3.5.4
+  docker manifest inspect n8nio/runners:$V >/dev/null && echo "runners $V exists"
+  ```
+  If `$V` doesn't start with `3.`, **stop** and tell the user: this skill's templates were
+  written for 3.x, and a new major needs its breaking changes read first. Otherwise write it
+  into `.env` in place of the placeholder.
 - Generate each secret **on the box** with `openssl` (`SECURITY.md` has the commands) and **write
-  it into `.env`, replacing the matching `REPLACE_WITH_…` placeholder**: `N8N_ENCRYPTION_KEY`;
-  queue also `POSTGRES_PASSWORD` + `POSTGRES_NON_ROOT_PASSWORD`.
+  it into `.env`, replacing the matching `REPLACE_WITH_…` placeholder**: `N8N_ENCRYPTION_KEY`,
+  `N8N_RUNNERS_AUTH_TOKEN`; queue also `POSTGRES_PASSWORD` + `POSTGRES_NON_ROOT_PASSWORD`
+  (and leave `POSTGRES_IMAGE_TAG=18` for a new install).
 - **Before launching, confirm none are left unset:** `grep REPLACE_WITH_ .env` must return nothing
   — a leftover placeholder becomes the literal password and Postgres/n8n fail to connect.
 - `chmod 600 .env`. Record the encryption key so the user can back it up off-box.
@@ -122,8 +156,9 @@ detail; `SECURITY.md` covers secret generation and hardening; `DAY2.md` covers u
 
 ### 6. Launch
 - `cd <DATA_FOLDER> && docker compose up -d`.
-- Queue mode brings up Redis + Postgres + main + workers (workers via `replicas`). To add
-  capacity: `docker compose up -d --scale n8n-worker=N`.
+- Queue mode brings up Redis + Postgres + main + two worker/runner pairs. To add capacity,
+  add another `n8n-worker-N` + `n8n-worker-N-runner` pair to the compose (copy pair 2) and
+  re-run `up -d` — **not** `--scale`/`replicas`, which leave workers without a runner.
 
 ### 7. Verify (don't declare success without this)
 - `docker compose ps` — every service `Up`/healthy (queue: postgres & redis `healthy` first).
@@ -136,13 +171,16 @@ detail; `SECURITY.md` covers secret generation and hardening; `DAY2.md` covers u
   → `{"status":"ok"}`. (`/healthz` only proves the process is reachable; `/healthz/readiness`
   additionally confirms the DB is connected and migrated — use it when debugging a boot loop.)
 - **Queue mode — main and workers must agree.** Diff their environments:
-  `diff <(docker compose exec -T n8n env | sort) <(docker compose exec -T --index 1 n8n-worker env | sort)`.
+  `diff <(docker compose exec -T n8n env | sort) <(docker compose exec -T n8n-worker-1 env | sort)`.
   Only the public-URL/proxy vars should differ. Anything else means a behavioural setting reached
   the main but not the workers — and workers are what execute workflows, so it fails at runtime
   in one node rather than at boot. `QUEUE_MODE.md` explains the rule.
-- **External task runners:** `docker compose logs n8n | grep 'Registered runner'` must show both
-  `launcher-javascript` and `launcher-python` (queue: check every worker). Then smoke-test a
-  Python Code node (`TASK_RUNNERS.md` → Verify).
+- **Task runners:** `docker compose logs n8n | grep 'Registered runner'` must show both
+  `launcher-javascript` and `launcher-python` (queue: check every worker too). Then smoke-test
+  a Code node — JavaScript, and Python if it will be used (`TASK_RUNNERS.md` → Verify).
+- **No deprecation block at boot:** `docker compose logs n8n | grep -A20 -i 'deprecation'`
+  should print nothing. If it lists a variable, the compose or `.env` carries a pre-3.x
+  setting — fix it (`UPGRADE.md` → 1b has the table).
 - Open `https://<fqdn>` → the **owner setup** screen. **Whoever completes that signup form first
   claims the instance** — an exposed un-owned instance is a race, so create the owner account
   immediately, before sharing the URL. Enable 2FA. (Automated deploys can pre-provision the
@@ -163,24 +201,29 @@ detail; `SECURITY.md` covers secret generation and hardening; `DAY2.md` covers u
 - **Don't add a behavioural env var to the main only (queue mode).** Modules, DB, queue,
   binary-data and encryption settings belong in the shared `x-n8n-env` anchor so workers get
   them too; only the public-URL/proxy vars are main-only. See `QUEUE_MODE.md`.
-- **Don't use `:latest` blindly.** Pin `N8N_IMAGE_TAG`; update deliberately (`DAY2.md`).
-- **Don't promise Python Code nodes on the stock image in internal mode.** They need the
-  `n8nio/runners` sidecar, on exactly the n8n version, with imports allowlisted in the launcher
-  config. By default even `import json` is rejected. See `TASK_RUNNERS.md`.
-- **Don't `--scale` queue workers once runners are external.** A sidecar serves exactly one
-  worker. Add worker + runner pairs instead (`TASK_RUNNERS.md`).
+- **Don't use `:latest`/`:stable` blindly.** Pin `N8N_IMAGE_TAG` to a version number; the
+  runners image follows it. Update deliberately (`DAY2.md`).
+- **Don't drop the runner sidecar or switch back to internal mode.** Internal mode is
+  deprecated, offers no isolation, and Python can't run in it on the stock image. Imports
+  are still allowlisted in the launcher config — by default even `import json` is rejected.
+- **Don't `--scale` queue workers.** A sidecar serves exactly one broker. Add worker + runner
+  pairs instead, and use `--remove-orphans` when renaming or removing workers.
+- **Don't re-apply these templates to a 2.x instance**, and don't bump a Postgres major by
+  editing the image tag — both are one-way doors with their own recipe in `UPGRADE.md`.
+  Never delete a Postgres volume to make a container start.
 
 ## Reference files
 
 - **`SINGLE_MODE.md`** — single-instance specifics, SQLite vs Postgres, when to graduate to queue.
-- **`QUEUE_MODE.md`** — queue architecture, workers/concurrency/scaling, shared encryption key, the main-vs-worker **env-parity rule**, optional backend modules (`N8N_ENABLED_MODULES`, e.g. Agents), binary data (`database` mode — filesystem is unsupported in queue mode; S3/Azure = Enterprise), webhook processors, multi-main licensing.
+- **`QUEUE_MODE.md`** — queue architecture, workers/concurrency/scaling, shared encryption key, the main-vs-worker **env-parity rule**, optional backend modules (`N8N_ENABLED_MODULES`, e.g. Agents), binary data (`database` mode — filesystem is unsupported in queue mode; S3/Azure need a paid license), worker/runner pairs instead of replicas, webhook processors and the response-relay limit, multi-main licensing.
 - **`SECURITY.md`** — generating secrets, the encryption-key rules, the full hardening checklist (telemetry off, env-access block, public API, firewall, secure cookies).
 - **`CREDENTIAL_OVERWRITES.md`** — managed OAuth: register one OAuth app instance-wide so users
   never see a client ID/secret ("Sign in with Google" on self-hosted). The endpoint-vs-env choice,
   the **mandatory** endpoint auth token, parent-type inheritance, persistence and worker reload.
-- **`TASK_RUNNERS.md`** — task runners in external mode: why Python Code nodes need the `n8nio/runners` sidecar, the compose snippet for single mode and the one-sidecar-per-worker pattern for queue mode, allowlisting Python/JS modules via `/etc/n8n-task-runners.json`, the builtin deny list, verification, failure signatures, and upgrading n8n and the runners together.
+- **`TASK_RUNNERS.md`** — task runners in external mode (built into both templates): why every n8n process gets its own `n8nio/runners` sidecar, allowlisting Python/JS modules via `/etc/n8n-task-runners.json`, the builtin deny list, verification, failure signatures, and upgrading n8n and the runners together.
 - **`DAY2.md`** — changing a setting (env var) safely, updating the image, backing up (encryption key + volume + Postgres), and restoring.
-- **`assets/`** — the templates: `docker-compose.single.yml`, `docker-compose.queue.yml`, `Caddyfile`, `.env.single.example`, `.env.queue.example`, `init-data.sh`.
+- **`UPGRADE.md`** — the forward-only jumps, from real migrations: n8n 2.x → 3.x (Migration Report triage, env-var/default changes table, `binaryData` → `storage`, no-downgrade rule, verification) and a Postgres major upgrade (16 → 18 by dump/restore into a new volume, the `PGDATA` pin, `pg_restore` stdin gotcha, rollback).
+- **`assets/`** — the 3.x templates: `docker-compose.single.yml`, `docker-compose.queue.yml`, `Caddyfile`, `.env.single.example`, `.env.queue.example`, `init-data.sh`. They mirror the topology of n8n's own reference compose (`n8n-io/n8n-hosting`, `withPostgresAndWorker`).
 
 Authoritative upstream reference: the official hosting docs live at
 <https://docs.n8n.io/deploy/host-n8n> (restructured mid-2026 from the old `/hosting/` paths —

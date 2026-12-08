@@ -112,9 +112,10 @@ n8n-skills/
 - Name the instance on credential writes (never `INSTANCE_AMBIGUOUS`); NOT_FOUND ≈ wrong-instance misroute, not deletion; copy-between-instances flow without switching
 
 ### 14. n8n Self-Hosting (deployment/ops, not workflow-building)
-- Deploy production self-hosted n8n end-to-end to a fresh Linux VM: Docker Compose behind Caddy (auto-TLS), single OR queue mode (asks the user first)
+- Deploy production self-hosted **n8n 3.x** end-to-end to a fresh Linux VM: Docker Compose behind Caddy (auto-TLS), single OR queue mode (asks the user first); templates are 3.x-only (checked against n8n 3.5.4 source: `N8N_WEBHOOK_URL`, no `OFFLOAD_MANUAL_EXECUTIONS_TO_WORKERS`/`N8N_RUNNERS_ENABLED`, external runners), version pinned once for both images, Postgres 18 with `PGDATA` pin and an explicit `POSTGRES_IMAGE_TAG`
+- `UPGRADE.md`: n8n 2.x → 3.x (Migration Report triage, env-var change table, `binaryData` → `storage`, no downgrade after first 3.x boot) and Postgres 16 → 18 by dump/restore into a new volume, written from real anonymized migrations
 - Secret-free/domain-free templates in `assets/`; fresh secrets generated on the box; secure defaults; DNS/ports preflight; Day-2 update/backup/restore
-- Python Code nodes need task runners in external mode: an `n8nio/runners` sidecar on the exact n8n version (the stock image has no Python 3, so internal mode fails with "Python runner unavailable"); one sidecar per queue worker; Python imports are all blocked until allowlisted in the sidecar's `/etc/n8n-task-runners.json` (`TASK_RUNNERS.md`)
+- Task runners in external mode are built into both templates (internal mode is deprecated since 3.0): an `n8nio/runners` sidecar on the exact n8n version per n8n process — main and every queue worker, so workers are explicit worker/runner pairs, never `replicas`/`--scale` (the stock image has no Python 3, so internal mode fails with "Python runner unavailable"); Python imports are all blocked until allowlisted in the sidecar's `/etc/n8n-task-runners.json` (`TASK_RUNNERS.md`)
 - Queue-mode env parity: the `x-n8n-env` anchor is the single source of the behavioural environment; only public-URL/proxy vars are main-only. Optional backend modules (`N8N_ENABLED_MODULES`, e.g. `agents`) must reach the workers or executions fail at runtime with `EntityMetadataNotFoundError`
 - Triggers on its own description; intentionally NOT wired into the workflow-building router or hooks (no relevant MCP tools)
 

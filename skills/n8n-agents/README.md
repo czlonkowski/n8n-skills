@@ -147,7 +147,7 @@ Main skill content — loaded when the skill activates.
 |---|---|
 | One native node + one operation | **Native tool node** |
 | More than one node / reusable / testable | **`.toolWorkflow`** (default when in doubt) |
-| A single external HTTP API the agent orchestrates | **HTTP Request Tool** (`.toolHttpRequest`) |
+| A single external HTTP API the agent orchestrates | **HTTP Request Tool** (`n8n-nodes-base.httpRequestTool`) |
 | A maintained MCP server / publish n8n logic to many agents | **MCP Client Tool** |
 | Pure inline computation (math, parsing) | **Custom Code Tool** (`.toolCode`, see **n8n-code-tool**) |
 
