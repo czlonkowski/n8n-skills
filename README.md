@@ -169,7 +169,7 @@ Build reusable, composable sub-workflows.
 
 **Key Features**:
 - Execute Workflow Trigger with "Define Below" typed inputs (not passthrough)
-- `mode: all` vs `each` and `waitForSubWorkflow` (the only true parallelization)
+- Batch and per-item calls with `mode: once`, caller-side loops, and `waitForSubWorkflow`
 - Verb-first prefix naming for discovery (MCP can't filter by tags)
 - Stateless vs stateful design; N+1 split-by-input-shape
 

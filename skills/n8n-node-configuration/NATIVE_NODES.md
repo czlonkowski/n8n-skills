@@ -371,7 +371,8 @@ For a cursor sent as a parameter, use `updateAParameterInEachRequest` with
   body is an object (`{ "data": [...], "has_more": true }`) becomes one item per page; add a
   Split Out on `data`.
 - Pagination settings are read from the first input item only. Paging per input item needs
-  one request chain per item (a sub-workflow with `mode: each`).
+  one request chain per item. Use a sub-workflow in `mode: once` inside a
+  [batch-size-1 caller loop](../n8n-subworkflows/SUBWORKFLOW_PATTERNS.md#configure-the-caller-loop).
 - `type` in `parameters` is `qs`, `body` or `headers`. Auth comes from the node's credential,
   as for any HTTP Request.
 
