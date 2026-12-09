@@ -1,0 +1,49 @@
+{
+  "name": "n8n-mcp-skills",
+  "version": "1.38.0",
+  "description": "Expert skills for building n8n workflows with the n8n-mcp MCP server",
+  "author": {
+    "name": "Romuald Członkowski",
+    "url": "https://aiadvisors.pl/en"
+  },
+  "homepage": "https://www.n8n-skills.com",
+  "repository": "https://github.com/czlonkowski/n8n-skills",
+  "license": "MIT",
+  "keywords": [
+    "n8n",
+    "workflow",
+    "automation",
+    "mcp",
+    "validation",
+    "expressions",
+    "code",
+    "javascript",
+    "python",
+    "skills"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "n8n MCP Skills",
+    "shortDescription": "Build flawless n8n workflows",
+    "longDescription": "Fourteen complementary agent skills — plus an always-on router — that teach coding agents how to build production-ready n8n workflows with the n8n-mcp MCP server, and how to deploy the self-hosted n8n that runs them. Covers expression syntax, MCP tool usage, workflow patterns, validation, node configuration, JavaScript and Python Code nodes, the AI-agent Custom Code Tool, error handling, binary/file data, sub-workflows, AI agents, multi-instance targeting, and end-to-end self-hosted deployment. Ships the hosted n8n-mcp connection (OAuth) via the portable mcp.json at the plugin root; pair with an n8n instance to search nodes, validate configs, and manage workflows.",
+    "developerName": "Romuald Członkowski",
+    "category": "Productivity",
+    "capabilities": [
+      "n8n expression and node configuration guidance",
+      "n8n-mcp tool selection and workflow validation",
+      "Code node (JS/Python) and AI agent patterns",
+      "Self-hosted n8n deployment guidance"
+    ],
+    "websiteURL": "https://www.n8n-skills.com",
+    "supportURL": "https://github.com/czlonkowski/n8n-skills/issues",
+    "privacyPolicyURL": "https://www.n8n-skills.com/privacy",
+    "defaultPrompt": [
+      "Build a webhook-to-Slack n8n workflow with n8n-mcp.",
+      "Validate this workflow and fix any errors.",
+      "How do I access webhook body data in an expression?"
+    ],
+    "brandColor": "#EA4B71",
+    "composerIcon": "./assets/logo.png",
+    "logo": "./assets/logo.png"
+  }
+}
