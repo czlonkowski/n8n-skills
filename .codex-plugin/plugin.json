@@ -1,6 +1,5 @@
 {
   "name": "n8n-mcp-skills",
-  "version": "1.38.0",
   "description": "Expert skills for building n8n workflows with the n8n-mcp MCP server",
   "author": {
     "name": "Romuald Członkowski",
