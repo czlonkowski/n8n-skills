@@ -14,7 +14,6 @@ read_version() {
 
 VERSION=$(read_version .claude-plugin/plugin.json)
 AGENT_PLUGIN_VERSION=$(read_version plugin.json)
-CODEX_PLUGIN_VERSION=$(read_version .codex-plugin/plugin.json)
 
 if [ -z "$VERSION" ]; then
     echo "❌ Could not read version from .claude-plugin/plugin.json"
@@ -26,9 +25,15 @@ if [ -z "$AGENT_PLUGIN_VERSION" ]; then
     exit 1
 fi
 
-if [ -z "$CODEX_PLUGIN_VERSION" ]; then
-    echo "❌ Could not read version from .codex-plugin/plugin.json"
+if [ ! -s .codex-plugin/plugin.json ]; then
+    echo "❌ Missing or empty .codex-plugin/plugin.json"
     exit 1
+fi
+
+# Codex uses the portable plugin.json version. Reject a conflicting overlay if present.
+CODEX_PLUGIN_VERSION=$AGENT_PLUGIN_VERSION
+if grep -q '"version"' .codex-plugin/plugin.json; then
+    CODEX_PLUGIN_VERSION=$(read_version .codex-plugin/plugin.json)
 fi
 
 # The pack carries manifests for multiple ecosystems. They describe the same
