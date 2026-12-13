@@ -228,28 +228,25 @@ Hooks run only in the **Claude Code / Codex plugin** install. On Claude.ai (indi
 ### Prerequisites
 
 1. **n8n-mcp MCP server** installed and configured ([Installation Guide](https://github.com/czlonkowski/n8n-mcp)). Version 2.97.0+ adds what the native-first guidance builds on: `get_node` standard detail lists each node's `options`, `search_nodes` ranks the core node first for phrases like "group by" or "deduplicate", and `tools_documentation({topic: "expression_helpers"})` documents the expression helpers. Older servers still work; the skills then carry that guidance alone.
-2. **Claude Code**, Claude.ai, or Claude API access
-3. `.mcp.json` configured with n8n-mcp server
+2. An agent host that loads Agent Skills / plugins (Claude Code, Codex, Claude.ai, and similar)
+3. For local stdio setups, `.mcp.json` configured with n8n-mcp (see `.mcp.json.example`). Plugin installs that use this repo's portable `mcp.json` connect to the hosted n8n-mcp endpoint instead.
 
-### Claude Code
+### Install from the marketplace
 
-**Method 1: Plugin Installation** (Recommended)
+This repo is an agent-skills plugin marketplace. The primary catalog is [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json); it exposes the `n8n-mcp-skills` plugin (skills under `skills/`, portable `mcp.json` for n8n-mcp).
+
 ```bash
-# Install directly as a Claude Code plugin
-/plugin install czlonkowski/n8n-skills
+# Add this repository as a marketplace, then install n8n-mcp-skills
+# (exact commands depend on your host — examples below)
 ```
 
-**Method 2: Via Marketplace**
-```bash
-# Add as marketplace, then browse and install
-/plugin marketplace add czlonkowski/n8n-skills
+Host-specific shortcuts:
 
-# Then browse available plugins
-/plugin install
-# Select "n8n-mcp-skills" from the list
-```
+- **Codex / ChatGPT plugins**: `codex plugin marketplace add czlonkowski/n8n-skills`, then install `n8n-mcp-skills`
+- **Claude Code**: `/plugin marketplace add czlonkowski/n8n-skills`, then `/plugin install` and select `n8n-mcp-skills` — or `/plugin install czlonkowski/n8n-skills`
 
-**Method 3: Manual Installation**
+### Claude Code (manual)
+
 ```bash
 # 1. Clone this repository
 git clone https://github.com/czlonkowski/n8n-skills.git

@@ -25,10 +25,21 @@ if [ -z "$AGENT_PLUGIN_VERSION" ]; then
     exit 1
 fi
 
-# The pack carries two manifests for two ecosystems. They describe the same
+if [ ! -s .codex-plugin/plugin.json ]; then
+    echo "❌ Missing or empty .codex-plugin/plugin.json"
+    exit 1
+fi
+
+# Codex uses the portable plugin.json version. Reject a conflicting overlay if present.
+CODEX_PLUGIN_VERSION=$AGENT_PLUGIN_VERSION
+if grep -q '"version"' .codex-plugin/plugin.json; then
+    CODEX_PLUGIN_VERSION=$(read_version .codex-plugin/plugin.json)
+fi
+
+# The pack carries manifests for multiple ecosystems. They describe the same
 # artifact, so they must never disagree.
-if [ "$VERSION" != "$AGENT_PLUGIN_VERSION" ]; then
-    echo "❌ Version mismatch: .claude-plugin/plugin.json is $VERSION, plugin.json is $AGENT_PLUGIN_VERSION"
+if [ "$VERSION" != "$AGENT_PLUGIN_VERSION" ] || [ "$VERSION" != "$CODEX_PLUGIN_VERSION" ]; then
+    echo "❌ Version mismatch: .claude-plugin/plugin.json is $VERSION, plugin.json is $AGENT_PLUGIN_VERSION, .codex-plugin/plugin.json is $CODEX_PLUGIN_VERSION"
     exit 1
 fi
 
@@ -83,10 +94,13 @@ cp LICENSE NOTICES NOTICES-APACHE-2.0.txt "$STAGE_DIR/"
 BUNDLE="$PWD/$DIST_DIR/n8n-skills-all-v${VERSION}.zip"
 (cd "$STAGE_DIR" && zip -q "$BUNDLE" *.skill LICENSE NOTICES NOTICES-APACHE-2.0.txt)
 
-# Build complete bundle (for Claude Code)
-echo "📦 Building complete bundle for Claude Code..."
+# Build complete bundle (Claude Code / Codex / Agent Plugins)
+echo "📦 Building complete plugin bundle..."
 zip -rq "$DIST_DIR/n8n-mcp-skills-v${VERSION}.zip" \
+    .agents/ \
     .claude-plugin/ \
+    .codex-plugin/ \
+    assets/ \
     plugin.json \
     mcp.json \
     hooks/ \
