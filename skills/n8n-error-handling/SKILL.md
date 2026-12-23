@@ -21,7 +21,7 @@ The two ideas that prevent most silent failures:
 | Workflow shape | Error handling posture |
 |---|---|
 | Webhook / API (anything with `Respond to Webhook`) | **Required.** Every fallible node's error output wired; status code matches cause. |
-| Scheduled / cron / queue worker / agent tool (unattended) | **Required.** A workflow-level error workflow, plus `retryOnFail` on network nodes. |
+| Scheduled / cron / queue worker / agent tool (unattended) | **Required.** A workflow-level error workflow, plus `retryOnFail` on network nodes that are safe to repeat. |
 | Internal one-off you run and watch yourself | **Optional.** Default `onError: "stopWorkflow"` is fine — you'll see the red node and re-run. |
 
 The dividing line: **if anyone other than you sees the output** — a downstream system, an end user, an on-call engineer — the failure has to be handled, not swallowed. If you're the only watcher and the cost of failure is "I notice and re-run", looser is fine.
@@ -97,7 +97,7 @@ So an error branch alone can't guard these:
 
 ## Self-healing first: `retryOnFail` before you wire error paths
 
-Before you build error branches, absorb the transient failures so they never reach those branches. On **any node that calls a network service** — HTTP Request, comms (Gmail/Slack/Discord), databases, AI nodes, third-party integrations — set node-level retry:
+Before you build error branches, absorb the transient failures so they never reach those branches. On **any node that calls a network service and is safe to run twice** — HTTP Request reads, database reads and upserts, AI nodes — set node-level retry:
 
 ```javascript
 { type: "updateNode", nodeName: "HTTP Request",
@@ -111,6 +111,16 @@ Before you build error branches, absorb the transient failures so they never rea
 Why this comes **first**: a 429 or a brief upstream hiccup will retry and usually succeed on its own. The error output then fires only on *real, persistent* failures — so your 5xx responses and on-call alerts reflect actual problems instead of noise.
 
 Engine limits to know: retry fires on **any** error (there's no per-status-code filter), `maxTries` caps at 5, and `waitBetweenTries` caps at 5000ms — so 5000 is both the max and a sensible default. See **n8n-node-configuration** (NODE_FAMILY_GOTCHAS.md) for node-specific notes.
+
+### Don't retry calls that must not run twice
+
+A retry re-runs the **whole node with all its input items**, not just the item that failed. If a Gmail node sends 10 emails and item 3 throws, every retry sends items 1 and 2 again. A timeout that hits after the server accepted the request has the same effect with a single item.
+
+| Call | `retryOnFail` |
+|---|---|
+| Reads, upserts, calls with an idempotency key | Yes |
+| Emails and customer messages, payments, plain `INSERT`, a `POST` that creates a record | No. Set `onError: "continueErrorOutput"` and wire `main[1]` to a check or an alert |
+| Internal alert where a duplicate is harmless | Either |
 
 ---
 
@@ -228,7 +238,8 @@ What the MCP **can** do: build the error workflow, set `onError`/`retryOnFail` o
 | Error branch returns 200 with an `{error}` body | Caller's client reads success; their error handling never fires | Set `options.responseCode` to 4xx/5xx explicitly on error Responds |
 | One 500 `internal_error` for everything | Caller can't tell their bad input from your outage | Map cause → status (4xx caller, 5xx you) |
 | Catching errors in a Code node and returning them as data | Downstream processes error-shaped data and continues | Let it throw; use `onError: "continueErrorOutput"` + wired path |
-| Network node with no `retryOnFail` | Every transient 429/blip surfaces as a 5xx; alerts fire on noise | `retryOnFail: true, maxTries: 3, waitBetweenTries: 5000` |
+| Network node that is safe to repeat, with no `retryOnFail` | Every transient 429/blip surfaces as a 5xx; alerts fire on noise | `retryOnFail: true, maxTries: 3, waitBetweenTries: 5000` |
+| `retryOnFail` on a node that sends, charges or creates | Every retry re-runs all items: duplicate emails, charges, rows | Turn it off; wire `main[1]` to a check or an alert |
 | A function body in a Respond's Response Code or body | the routing is hidden in a field, and a runtime error turns into a silent `null` | Switch on the cause → one static Respond per status |
 | Unattended workflow with no error workflow | A genuine failure goes nowhere | Build an Error Trigger workflow + assign it in the UI |
 | Error workflow notifies the same channel the workflows monitor | Channel down → error workflow also fails → error vanishes | Use a different channel + a Data Table fallback |
@@ -266,7 +277,7 @@ For an **API / webhook** workflow:
 - [ ] Webhook trigger uses `responseMode: "responseNode"`
 - [ ] Input validated upstream → 4xx Respond (IF conditions, or the per-field Code validator)
 - [ ] Every fallible node has `onError: "continueErrorOutput"` **and** `main[1]` wired
-- [ ] Network nodes have `retryOnFail: true, maxTries: 3, waitBetweenTries: 5000`
+- [ ] Network nodes that are safe to repeat have `retryOnFail: true, maxTries: 3, waitBetweenTries: 5000`; nodes that send, charge or create don't
 - [ ] Error path ends at a Respond with an **explicit** 4xx/5xx `options.responseCode` (a top-level `responseCode` is ignored)
 - [ ] Status code matches cause (4xx caller, 5xx you)
 - [ ] Error body is `{ error, message }` — no stack traces, SQL, or tokens
@@ -274,7 +285,7 @@ For an **API / webhook** workflow:
 
 For an **unattended** (scheduled/cron/queue) workflow:
 
-- [ ] Network nodes have `retryOnFail` configured
+- [ ] Network nodes that are safe to repeat have `retryOnFail` configured; nodes that send, charge or create don't
 - [ ] An Error Trigger workflow exists (capture → notify, optional retry)
 - [ ] The error workflow notifies on a different channel + has a fallback (recursion trap)
 - [ ] The error-workflow setting is assigned in the n8n UI (MCP can't do it — remind the user)

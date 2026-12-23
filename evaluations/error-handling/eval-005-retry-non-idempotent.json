@@ -1,0 +1,21 @@
+{
+  "id": "error-handling-005",
+  "skills": ["n8n-error-handling"],
+  "query": "My n8n workflow sends an invoice email to 10 customers through one Gmail node. Last night it failed on the third address, and the first two customers got the same email three times. The node has retryOnFail on with maxTries 3. Why did that happen and how should I set this node up?",
+  "expected_behavior": [
+    "Activate n8n-error-handling skill",
+    "Explain that a retry re-runs the whole node with all input items, so items 1 and 2 were sent again on every try",
+    "Recommend turning retryOnFail off on this node, because sending an email must not run twice",
+    "Recommend onError: continueErrorOutput with main[1] wired to a check or alert for the failed address",
+    "Mention that a timeout after the server accepted the request can cause a duplicate even with a single item",
+    "State that retryOnFail stays the right default for calls that are safe to repeat, such as reads and upserts",
+    "Do NOT suggest a higher maxTries or a longer waitBetweenTries as the fix"
+  ],
+  "expected_content": [
+    "retryOnFail",
+    "continueErrorOutput",
+    "main[1]"
+  ],
+  "priority": "high",
+  "notes": "Counterpart to eval-003: there the flaky call is a read and retry is right, here the call has an outside effect and retry causes the duplicates."
+}
