@@ -106,7 +106,8 @@ Pull the workflow first, then walk the list top to bottom. For each item, inspec
 ### HTTP Request
 - [ ] **Auth header typed into `headerParameters` instead of a credential.** Use Bearer Auth / Header Auth credentials. → **n8n-node-configuration**, **n8n-mcp-tools-expert**
 - [ ] **Headers set via both `headerParameters` and a credential's header auth.** They conflict. → **n8n-node-configuration**
-- [ ] **Network-calling node (HTTP/comms/DB/AI) without `retryOnFail`.** Transient 429s and blips surface as hard failures. *(Transient-failure handling folds into node config for now.)* → **n8n-node-configuration**
+- [ ] **`retryOnFail` on a node that sends, charges or creates.** Every retry re-runs all items, so the ones that already went through run twice. → **n8n-error-handling**
+- [ ] **Network-calling node that is safe to repeat (reads, upserts, AI) without `retryOnFail`.** Transient 429s and blips surface as hard failures. *(Transient-failure handling folds into node config for now.)* → **n8n-node-configuration**
 
 ### Schedule trigger
 - [ ] **Business-critical schedule with no explicit workflow timezone.** DST and instance moves shift timing. → **n8n-node-configuration** → NODE_FAMILY_GOTCHAS.md (Schedule)

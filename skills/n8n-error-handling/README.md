@@ -22,7 +22,7 @@ This skill turns silence into a routed, structured, recoverable failure.
 
 ### Core Concepts
 1. **Per-node error outputs are a TWO-step setup** — `onError: "continueErrorOutput"` **and** wiring `main[1]`. One without the other is the #1 silent trap.
-2. **Self-healing first** — `retryOnFail` on network nodes so transient blips never reach an error path
+2. **Self-healing first** — `retryOnFail` on network nodes that are safe to repeat, so transient blips never reach an error path
 3. **API workflows respond on every path** — no hanging branches; success and error both end at a Respond
 4. **Status code maps to cause** — 4xx is the caller's fault, 5xx is yours; never 500 for everything
 5. **Workflow-level error workflows** — an Error Trigger catch-all for what per-node handling misses

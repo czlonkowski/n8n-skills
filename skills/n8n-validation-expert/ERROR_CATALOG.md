@@ -710,7 +710,7 @@ n8n_update_partial_workflow({
 ```javascript
 {
   "onError": "continueRegularOutput",  // prefer this over deprecated continueOnFail
-  "retryOnFail": true,                 // maxTries defaults to 3 — stating it isn't required
+  "retryOnFail": true,                 // fine for an internal alert; leave it off if a duplicate message matters
   "parameters": {
     "resource": "message",
     "operation": "post",
@@ -731,7 +731,7 @@ n8n_update_partial_workflow({
 }
 ```
 
-**When to ignore**: Idempotent operations, APIs with their own retry logic
+**When to ignore**: Calls that must not run twice (sends, payments, creates), APIs with their own retry logic
 
 **When to fix**: Flaky external services, production automation
 

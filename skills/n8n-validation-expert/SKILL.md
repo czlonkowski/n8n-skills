@@ -217,7 +217,7 @@ The validator overhaul (n8n-mcp ≥ 2.63.0) removed the classic false positives 
 What remains are **best-practice advisories** (surfaced only under `ai-friendly` / `strict`) that flag a real trade-off but may be acceptable in your case. Not every advisory needs a fix — many are context-dependent. Common ones and when each is acceptable vs. worth fixing:
 
 - **"...without error handling"** — OK for dev/testing and non-critical notifications; fix for production handling important data. (Never a hard error — style doesn't block execution.)
-- **"No retry logic"** — OK for idempotent ops, APIs with their own retry, manual triggers; fix for flaky external services and production automation.
+- **"No retry logic"** — OK for calls that must not run twice (sends, payments, creates), APIs with their own retry, manual triggers; fix for flaky external services and production automation.
 - **"...rate limits and transient failures"** — OK for internal/low-volume/server-side-limited APIs; fix for public, high-volume APIs.
 - **"Unbounded query"** — OK for small known datasets, aggregations, dev/testing; fix for production queries on large tables.
 

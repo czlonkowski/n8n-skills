@@ -130,7 +130,7 @@ This is never a hard error — error-handling *style* does not block execution o
 ```javascript
 {
   "onError": "continueRegularOutput",  // or wire "continueErrorOutput" to a real handler
-  "retryOnFail": true,                 // maxTries defaults to 3 — no need to state it
+  // no retryOnFail: a repeated INSERT can create the order twice (fine on an upsert)
   "parameters": {
     "query": "INSERT INTO orders..."
   }
@@ -177,15 +177,17 @@ This is never a hard error — error-handling *style* does not block execution o
 }
 ```
 
-**✅ Idempotent Operations**
+**✅ Non-Idempotent Operations**
 ```javascript
-// GET request - safe to retry manually if needed
+// POST that creates something - a retry can create it twice
 {
-  "method": "GET",
-  "url": "https://api.example.com/status"
-  // Read-only, no side effects
+  "method": "POST",
+  "url": "https://api.example.com/create",
+  "onError": "continueErrorOutput"  // wire main[1] to a check instead of retrying
 }
 ```
+
+**Reasoning**: A retry re-runs the node with all its items, including those that already went through. See **n8n-error-handling**.
 
 **✅ Local/Internal Services**
 ```javascript
@@ -212,16 +214,6 @@ This is never a hard error — error-handling *style* does not block execution o
   "retryOnFail": true,
   "maxTries": 3,
   "waitBetweenTries": 2000
-}
-```
-
-**❌ Non-Idempotent Operations**
-```javascript
-// BAD: POST without retry - may lose data
-{
-  "method": "POST",
-  "url": "https://api.example.com/create"
-  // ❌ Could timeout and lose data
 }
 ```
 
